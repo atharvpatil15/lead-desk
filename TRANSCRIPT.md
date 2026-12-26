@@ -544,3 +544,690 @@ I verified that your fork is public. Publishing will expose the assignment conve
 ## Assistant
 
 The fork is public and shares the original repository’s starting commit. I verified that migrations 001–003 and both package files are unchanged. SQLite’s integrity and foreign-key checks passed, a fresh seed succeeded, and all 17 tests passed again under UTC.
+
+---
+
+## Assistant
+
+## All six defects fixed and committed ✅
+
+| Defect | Result | Commit |
+|---|---|---|
+| Missing midnight leads | Fixed IST date boundaries | `7dcb0ff` |
+| Incorrect dashboard counter | Shared database count | `710f09c` |
+| Slow leads list | Reduced 452 queries to 2 | `39d48ea` |
+| Unauthorized lead access | Enforced role and team permissions | `7f32e26` |
+| Empty notes | Recovered all 399 local notes | `5e1cbdb` |
+| Duplicate submissions | Atomic lead and email creation | `5036492` |
+| Documentation | Incident reports and transcript | `4149f5f` |
+
+### Final verification
+
+- ✅ **17 tests passed, 0 failed**
+- ✅ Frontend production build successful
+- ✅ Database integrity verified
+- ✅ Original migrations unchanged
+- ✅ Seven meaningful commits
+- ✅ Clean Git working tree
+- ✅ [INCIDENTS.md](INCIDENTS.md)
+- ✅ [TRANSCRIPT.md](TRANSCRIPT.md)
+
+### One remaining step
+
+Your [GitHub fork](https://github.com/atharvpatil15/lead-desk) is public. All seven commits are currently local, awaiting your approval to publish the conversation and code.
+
+**Reply “push now” to authorize publication.**
+
+The documentation discloses my implementation assistance. Review the assignment's AI-use requirements before submitting.
+
+---
+
+## User
+
+now tell mw how can i test it all manually by myself
+
+---
+
+## Assistant
+
+# Lead Desk — Complete manual testing guide
+
+Let's test all six fixes yourself through the browser, API and database. This will also help you explain each bug during your interview.
+
+**Estimated time: 15–20 minutes.**
+
+## Step 1 — Start the application
+
+Open your project in VS Code and create three PowerShell terminals.
+
+### Terminal 1 — Backend
+
+```powershell
+npm run migrate
+npm run server
+```
+
+### Terminal 2 — Frontend
+
+```powershell
+npm run web
+```
+
+### Terminal 3 — Testing
+
+Keep this terminal available for testing commands.
+
+Open these URLs:
+
+- Frontend — http://localhost:5173
+- Backend health — http://localhost:4000/api/health
+
+The health endpoint should return:
+
+```json
+{"ok":true}
+```
+
+---
+
+# Bug 1 — Missing late-night leads
+
+**Objective:** Verify that yesterday's summary includes leads received immediately after midnight and immediately before the next midnight.
+
+### Step 1
+
+In Terminal 3, run this command to create four identifiable boundary test leads in your local database.
+
+```powershell
+@'
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync('data/lead-desk.db');
+
+const offset = 5.5 * 60 * 60 * 1000;
+const now = new Date(Date.now() + offset);
+const today = Date.UTC(
+  now.getUTCFullYear(),
+  now.getUTCMonth(),
+  now.getUTCDate()
+) - offset;
+
+const yesterday = today - 86400000;
+
+const leads = [
+  ['TEST Before Yesterday', yesterday - 1],
+  ['TEST Midnight Start', yesterday],
+  ['TEST Late Night', today - 1],
+  ['TEST Today Start', today]
+];
+
+const insert = db.prepare(
+  'INSERT INTO leads (name,email,message,created_at) VALUES (?,?,?,?)'
+);
+
+for (const [name, time] of leads) {
+  insert.run(name, 'boundary@test.example', 'Manual test', new Date(time).toISOString());
+  console.log(name, new Date(time).toISOString());
+}
+
+db.close();
+'@ | node
+```
+
+Run this once. It adds four test records to your local database.
+
+### Step 2
+
+1. Open the Dashboard.
+2. Select **Asha Rao (admin)**.
+3. Click **Send yesterday's summary now**.
+
+### Step 3
+
+Inspect the generated email using Terminal 3.
+
+```powershell
+node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync('data/lead-desk.db');console.log(db.prepare('SELECT body FROM outbox ORDER BY id DESC LIMIT 1').get().body)"
+```
+
+### Expected result
+
+| Test lead | Should appear? |
+|---|---|
+| TEST Before Yesterday | ❌ No |
+| TEST Midnight Start | ✅ Yes |
+| TEST Late Night | ✅ Yes |
+| TEST Today Start | ❌ No |
+
+Other seeded leads may also appear in the summary.
+
+### Additional verification
+
+Run the automated boundary tests under both timezones.
+
+```powershell
+node --test test/digest.test.js
+```
+
+**Interview explanation:** The original implementation depended on the server's local timezone for the starting boundary. Both boundaries now use explicit IST midnight timestamps.
+
+---
+
+# Bug 2 — Leads today counter dropping to zero
+
+**Objective:** Verify that two independent backend instances display the same count.
+
+### Step 1
+
+Open the Dashboard and note the current **Leads today** value.
+
+Suppose it displays `10`.
+
+### Step 2
+
+Open the Enquiry form and submit:
+
+| Field | Value |
+|---|---|
+| Name | Counter Test |
+| Email | counter@test.example |
+| Phone | 9876543210 |
+| Message | Testing dashboard counter |
+
+### Step 3
+
+Return to the Dashboard.
+
+The counter should increase from `10` to `11`, assuming no other submissions occurred.
+
+### Step 4 — Simulate another server instance
+
+Open a fourth terminal.
+
+```powershell
+$env:PORT="4001"
+node server/index.js
+```
+
+You now have two independent API instances accessing the same database.
+
+Open both URLs:
+
+- http://localhost:4000/api/stats
+- http://localhost:4001/api/stats
+
+### Expected result
+
+Both should return the same value.
+
+```json
+{
+  "leadsToday": 11
+}
+```
+
+Your actual number may differ.
+
+### Step 5 — Restart the backend
+
+Stop Terminal 1 using `Ctrl + C` and restart it.
+
+```powershell
+npm run server
+```
+
+Refresh the Dashboard.
+
+✅ The counter should retain its correct value.
+
+You can now stop the second backend in Terminal 4.
+
+**Interview explanation:** The original counter was stored in process memory. Each application instance had its own counter. The updated implementation calculates the count from SQLite using the current IST day.
+
+---
+
+# Bug 3 — Slow leads list
+
+**Objective:** Verify that hundreds of leads load correctly without excessive database queries.
+
+### Step 1 — Browser testing
+
+1. Sign in as Asha Rao.
+2. Press `F12`.
+3. Open the **Network** tab.
+4. Select **Fetch/XHR**.
+5. Click the Leads page.
+6. Select the `leads` request.
+
+Check:
+
+- HTTP status is `200`.
+- Hundreds of leads are returned.
+- Owner names are displayed.
+- Unassigned leads are displayed correctly.
+- Notes counts appear correctly.
+- Leads are sorted newest first.
+
+### Step 2 — Verify database query count
+
+Run:
+
+```powershell
+node --test test/list.test.js
+```
+
+Expected test:
+
+```text
+✔ listing 300 leads uses one data query plus authentication and preserves related fields
+```
+
+### Step 3 — Verify indexes
+
+```powershell
+node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync('data/lead-desk.db');console.table(db.prepare('SELECT name FROM sqlite_master WHERE type=?').all('index'))"
+```
+
+Look for:
+
+```text
+leads_created_at_idx
+notes_lead_created_at_idx
+leads_submission_id_idx
+```
+
+### Performance comparison
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Test leads | 300 | 300 |
+| Database queries | 452 | 2 |
+| Query reduction | — | 99.56% |
+
+These are measured database query counts from the regression test. Browser Network tools show HTTP requests, so they cannot independently verify the SQL query count.
+
+**Interview explanation:** This was an N+1 query problem. The updated implementation retrieves owner information using a join and calculates note counts within the same indexed SQL statement.
+
+---
+
+# Bug 4 — Sales manager seeing Accounts leads
+
+**Objective:** Verify that permissions work through both the frontend and direct API requests.
+
+## Step 1 — Test through the UI
+
+Use the **Signed in as** dropdown.
+
+| User | Expected visibility |
+|---|---|
+| Asha Rao | All leads |
+| Ravi Menon | Sales leads only |
+| Meera Shah | Accounts leads only |
+| Kabir Singh | Own and unassigned Sales leads |
+| Neha Iyer | Own and unassigned Accounts leads |
+
+Switch between users and inspect the Team column.
+
+### Expected behaviour
+
+- Ravi cannot see Accounts leads.
+- Meera cannot see Sales leads.
+- Asha can see both teams.
+- Members cannot see leads assigned to another member.
+
+## Step 2 — Test direct API access
+
+This is particularly important because hiding information in the frontend alone is insufficient.
+
+Open Terminal 3.
+
+Find an Accounts lead using the admin account.
+
+```powershell
+$leads = Invoke-RestMethod -Uri "http://localhost:4000/api/leads" -Headers @{"x-user-id"="1"}
+```
+
+```powershell
+$accountLead = $leads | Where-Object { $_.team -eq "accounts" } | Select-Object -First 1
+```
+
+```powershell
+$accountLead
+```
+
+Now attempt to retrieve that lead as Ravi, the Sales manager.
+
+```powershell
+curl.exe -i -H "x-user-id: 2" "http://localhost:4000/api/leads/$($accountLead.id)"
+```
+
+Expected response:
+
+```text
+HTTP/1.1 404 Not Found
+```
+
+```json
+{"error":"Lead not found"}
+```
+
+Now try as the admin.
+
+```powershell
+curl.exe -i -H "x-user-id: 1" "http://localhost:4000/api/leads/$($accountLead.id)"
+```
+
+Expected response:
+
+```text
+HTTP/1.1 200 OK
+```
+
+## Step 3 — Verify unauthorized note creation
+
+```powershell
+Invoke-RestMethod `
+  -Uri "http://localhost:4000/api/leads/$($accountLead.id)/notes" `
+  -Method POST `
+  -Headers @{"x-user-id"="2"} `
+  -ContentType "application/json" `
+  -Body '{"text":"Unauthorized test note"}'
+```
+
+Expected result: `404 Not Found`.
+
+PowerShell may display red error text. That is expected for this test.
+
+### Automated verification
+
+```powershell
+node --test test/access.test.js
+```
+
+**Interview explanation:** Managers originally received unrestricted access, and some routes only verified whether a user was signed in. The fix applies consistent authorization rules to listing, viewing and adding notes.
+
+---
+
+# Bug 5 — Notes appearing empty
+
+**Objective:** Verify that existing notes were recovered and new notes persist correctly.
+
+## Step 1 — Check the database
+
+Run:
+
+```powershell
+node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync('data/lead-desk.db');console.table(db.prepare('SELECT id,body,content FROM notes LIMIT 5').all())"
+```
+
+You should see populated `body` and `content` columns.
+
+## Step 2 — Count missing notes
+
+```powershell
+node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync('data/lead-desk.db');console.table(db.prepare('SELECT COUNT(*) AS total_notes, SUM(content IS NULL) AS missing_notes FROM notes').get())"
+```
+
+Expected result immediately after the original repair:
+
+| Field | Value |
+|---|---:|
+| total_notes | 399 |
+| missing_notes | 0 |
+
+The total may increase as you add notes.
+
+## Step 3 — Test through the frontend
+
+1. Sign in as Asha Rao.
+2. Open Leads.
+3. Select a lead with a notes count greater than zero.
+4. Verify that the existing note text is visible.
+5. Add a new note.
+
+```text
+Manual verification — customer requested a follow-up tomorrow.
+```
+
+6. Click **Add note**.
+7. Refresh the browser.
+8. Reopen the same lead.
+
+### Expected result
+
+- ✅ Existing notes remain visible.
+- ✅ The new note appears.
+- ✅ The new note survives a refresh.
+- ✅ The notes count increases.
+
+### Verify migration history
+
+```powershell
+node -e "const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync('data/lead-desk.db');console.table(db.prepare('SELECT * FROM schema_migrations ORDER BY name').all())"
+```
+
+You should see:
+
+```text
+001_init.sql
+002_notes.sql
+003_notes_content.sql
+004_lead_list_indexes.sql
+005_recover_note_content.sql
+006_unique_submissions.sql
+```
+
+### Automated verification
+
+```powershell
+node --test test/notes.test.js
+```
+
+**Interview explanation:** Migration 003 used an incorrect condition when copying old note text. The original text remained recoverable in `body`. Migration 005 restores missing content while preserving existing edits.
+
+---
+
+# Bug 6 — Duplicate leads and thank-you emails
+
+**Objective:** Verify that repeated submissions with the same submission ID produce exactly one lead and one email.
+
+## Step 1 — Test the frontend
+
+1. Open the Enquiry form.
+2. Fill in the details.
+3. Double-click Send quickly.
+
+The Send button should become disabled while the request is processing.
+
+For stronger verification, test the backend directly with concurrent requests.
+
+## Step 2 — Test concurrent submissions
+
+Open Terminal 3 and run:
+
+```powershell
+@'
+const id = crypto.randomUUID();
+
+const body = {
+  name: 'Duplicate Test',
+  email: `duplicate-${id}@test.example`,
+  message: 'Testing duplicate prevention',
+  team: 'sales',
+  submission_id: id
+};
+
+async function submit() {
+  const res = await fetch('http://localhost:4000/api/leads', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(body)
+  });
+
+  return {
+    status: res.status,
+    data: await res.json()
+  };
+}
+
+async function run() {
+  const results = await Promise.all([
+    submit(),
+    submit(),
+    submit(),
+    submit(),
+    submit()
+  ]);
+
+  console.log('Submission ID:', id);
+  console.table(results.map(r => ({
+    status: r.status,
+    leadId: r.data.id
+  })));
+
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync('data/lead-desk.db');
+
+  console.log('Leads created:',
+    db.prepare('SELECT COUNT(*) AS n FROM leads WHERE submission_id = ?').get(id).n
+  );
+
+  console.log('Emails created:',
+    db.prepare('SELECT COUNT(*) AS n FROM outbox WHERE to_addr = ?').get(body.email).n
+  );
+
+  db.close();
+}
+
+run().catch(console.error);
+'@ | node
+```
+
+### Expected result
+
+You should see something similar to:
+
+| Request | Status | Lead ID |
+|---|---:|---:|
+| 1 | 201 | 406 |
+| 2 | 200 | 406 |
+| 3 | 200 | 406 |
+| 4 | 200 | 406 |
+| 5 | 200 | 406 |
+
+The order and actual ID may differ. Exactly one request should return `201`.
+
+Most importantly:
+
+```text
+Leads created: 1
+Emails created: 1
+```
+
+## Step 3 — Verify legitimate distinct enquiries
+
+Submit two separate enquiries through the frontend using the same email address.
+
+Each successful submission generates a new submission ID.
+
+Both enquiries should be accepted.
+
+### Automated verification
+
+```powershell
+node --test test/submissions.test.js
+```
+
+**Interview explanation:** The original implementation sent the thank-you email before inserting the lead and did not enforce submission uniqueness. The fix uses a unique submission ID and an atomic SQLite transaction covering both the lead and outbox record.
+
+---
+
+# Final verification before submission
+
+After completing all manual checks, run these commands.
+
+### 1. Run the entire test suite
+
+```powershell
+npm test
+```
+
+Expected summary:
+
+```text
+tests 17
+pass 17
+fail 0
+cancelled 0
+skipped 0
+```
+
+### 2. Verify the frontend build
+
+```powershell
+npm run build
+```
+
+### 3. Verify Git history
+
+```powershell
+git log --oneline -8
+```
+
+### 4. Verify the working tree
+
+```powershell
+git status
+```
+
+Your local database changes are ignored by Git.
+
+---
+
+## Final manual testing checklist
+
+| Test | Result |
+|---|---|
+| Yesterday's midnight lead included | ☐ |
+| Yesterday's late-night lead included | ☐ |
+| Today's lead excluded from yesterday's summary | ☐ |
+| Counter consistent across two servers | ☐ |
+| Counter survives server restart | ☐ |
+| Hundreds of leads load correctly | ☐ |
+| Sales manager cannot access Accounts leads | ☐ |
+| Unauthorized direct API requests rejected | ☐ |
+| Admin retains full access | ☐ |
+| Existing notes visible | ☐ |
+| New notes persist after refresh | ☐ |
+| Five simultaneous submissions create one lead | ☐ |
+| Five simultaneous submissions create one email | ☐ |
+| Distinct enquiries remain accepted | ☐ |
+| All 17 automated tests pass | ☐ |
+| Production build succeeds | ☐ |
+
+**My recommendation:** Take screenshots of your manual testing results, especially the two server counters, unauthorized API response, recovered notes and concurrent submission results. They'll help you demonstrate and explain your investigation during the interview.
+
+---
+
+## User
+
+did all the manual testing and verify all the changes is valid and error free and then push but take my permission to push into github
+
+---
+
+## Assistant
+
+I’ll recheck the six fixes against the running app, review the diff, and rerun the tests and build. I’ll use a separate database for test writes and ask for your permission before pushing anything to GitHub.
+
+---
+
+## Assistant
+
+All 17 tests passed and the production build succeeded. Your local database has 399 notes with no missing content, and SQLite reported no integrity or foreign-key errors. I’ll now exercise the built React app in Chrome and compare what each user sees against the database.
+
+---
+
+## Assistant
+
+Chrome showed the correct lead list for all five users. Both API processes agreed on the count after a restart, and 20 concurrent requests with one submission ID produced one lead and one email. I’ll add these results to `INCIDENTS.md` and update the transcript before asking you to approve the push.

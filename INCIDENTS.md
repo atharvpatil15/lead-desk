@@ -72,3 +72,18 @@ These investigations used local reproductions on Node v26.15.1. Codex implemente
 - `npm run build` completed. Vite warned that it leaves the existing output directory intact because it lies outside the web root.
 - `npm run seed` created 5 users and 400 leads in a fresh in-memory database. The local file database recorded migrations 001 through 006. SQLite reported `ok` for `integrity_check` and no violations for `foreign_key_check`.
 - The original migrations and dependency files are unchanged. Run `npm run migrate` on an existing database before starting the updated application. Startup also applies pending migrations.
+
+### Browser and API checks
+
+Codex exercised the production build in headless Chrome with Playwright, two separate Node processes running in UTC and a temporary SQLite file. The file started with 400 seeded leads. Four boundary records and two form submissions brought the list to 406.
+
+| Check | Observed result |
+| --- | --- |
+| Dashboard digest | The December 25, 2026 IST digest matched all 16 expected lead IDs. The email included both boundary leads inside the day and excluded both outside it. |
+| Dashboard counter | Two submissions raised the count from 9 to 11. Both API processes returned 11 after one restarted. |
+| List | All 406 rows matched the database for name, team, owner, note count and ordering. |
+| Access | The two managers saw 270 Sales and 136 Accounts leads respectively. Both members saw exactly their permitted IDs. The admin saw all 406. Direct cross-team reads and note writes returned 404. |
+| Notes | An existing note was visible. A new note and the updated count persisted after refreshing and reopening the lead. |
+| Submissions | Repeated Send clicks allowed two separate enquiries from the same email address. In a separate check, 20 concurrent requests with one key across both servers produced one lead, one outbox entry and one counter increment. Reusing the key with changed text returned 409. |
+
+The completed browser run recorded no page exceptions or failed UI API responses. The checks used local services and the SQLite outbox. They did not exercise hosted infrastructure or a live email provider.
