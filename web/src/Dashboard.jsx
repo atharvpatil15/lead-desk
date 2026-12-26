@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api.js';
 
-export default function Dashboard() {
+export default function Dashboard({ canSendDigest }) {
   const [stats, setStats] = useState(null);
   const [digest, setDigest] = useState(null);
   const [error, setError] = useState('');
@@ -29,7 +29,7 @@ export default function Dashboard() {
         <span>Leads today</span>
         <strong>{stats ? stats.leadsToday : '...'}</strong>
       </div>
-      <button onClick={sendDigest}>Send yesterday's summary now</button>
+      {canSendDigest && <button onClick={sendDigest}>Send yesterday's summary now</button>}
       {digest && (
         <p>
           Summary for {digest.date}: {digest.count} leads.

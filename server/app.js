@@ -71,10 +71,18 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
     res.json(leads);
   });
 
-  app.get('/api/leads/:id', requireUser, (req, res) => {
-    const lead = db.prepare('SELECT * FROM leads WHERE id = ?').get(Number(req.params.id));
+  function requireVisibleLead(req, res, next) {
+    const scope = leadScope(req.user);
+    const lead = db
+      .prepare(`SELECT * FROM leads WHERE id = ? AND (${scope.where})`)
+      .get(Number(req.params.id), ...scope.params);
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    req.lead = lead;
+    next();
+  }
 
+  app.get('/api/leads/:id', requireUser, requireVisibleLead, (req, res) => {
+    const lead = req.lead;
     const notes = db
       .prepare(
         `SELECT notes.id, notes.content AS text, notes.created_at, users.name AS author
@@ -86,21 +94,27 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
     res.json({ ...lead, notes });
   });
 
-  app.post('/api/leads/:id/notes', requireUser, (req, res) => {
+  app.post('/api/leads/:id/notes', requireUser, requireVisibleLead, (req, res) => {
     const text = req.body?.text?.trim();
     if (!text) return res.status(400).json({ error: 'Note text is required' });
-    const lead = db.prepare('SELECT id FROM leads WHERE id = ?').get(Number(req.params.id));
-    if (!lead) return res.status(404).json({ error: 'Lead not found' });
 
     const result = db
       .prepare('INSERT INTO notes (lead_id, author_id, body, content) VALUES (?, ?, ?, ?)')
-      .run(lead.id, req.user.id, text, text);
+      .run(req.lead.id, req.user.id, text, text);
     res.status(201).json({ id: Number(result.lastInsertRowid) });
   });
 
   // Called by the scheduler every morning at 9:00 AM IST.
   app.post('/api/internal/digest', async (req, res) => {
-    res.json(await runDigest(db, mailer, clock()));
+    if (req.get('x-user-id') !== undefined) {
+      const user = currentUser(req);
+      if (!user) return res.status(401).json({ error: 'Not signed in' });
+      if (user.role !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+      return res.json(await runDigest(db, mailer, clock()));
+    }
+    // The scheduler needs delivery confirmation only.
+    const { date, count } = await runDigest(db, mailer, clock());
+    res.json({ date, count });
   });
 
   return app;

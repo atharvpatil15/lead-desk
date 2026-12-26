@@ -31,3 +31,15 @@ These are local reproductions against the application code, not observations fro
 **Change.** Fetch the owner with a left join and count notes inside the same SQL statement. Migration 004 indexes lead timestamps and notes by lead and timestamp. The revised plan traversed the timestamp index, looked up owners by primary key and used the covering notes index. SQLite still does a local indexed lookup for each lead.
 
 **Verification.** The same request executed two reads including authentication. `npm test` passed 8 of 8 tests. No production latency measurement was available.
+
+## 4. Lead visibility
+
+**Reproduce.** Run `node --test test/access.test.js`. Use two team managers, a sales member and an admin. Exercise list, direct detail, note creation and manual digest requests.
+
+**Observed cause.** The sales manager saw IDs 1–4 instead of 1–3 because managers shared the admin predicate. Detail and note routes checked only sign-in and ID, so cross-team requests returned 200 and 201. The digest endpoint also returned all leads to a manager.
+
+**Change.** Apply the same parameterized team and ownership rules to lists, detail reads and note writes. Hidden and absent IDs both return 404. Admins retain full access. Restrict manual digests to admins and return only date and count for the scheduled call. Keep the existing global dashboard total.
+
+**Verification.** All four access tests failed before the change and passed afterward, including unassigned lead access, denied writes and scheduled delivery. `npm test` passed 12 of 12 tests and `npm run build` succeeded.
+
+**Deployment boundary.** The demo trusts the user selected via `x-user-id`. This is not authentication. The existing scheduler has no user header, so a headerless request can still trigger delivery to the fixed recipient. Production must authenticate identities and restrict scheduler access at the deployment boundary.

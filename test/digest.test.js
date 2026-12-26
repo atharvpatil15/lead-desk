@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestServer } from './helpers.js';
+import { startTestServer, addUser } from './helpers.js';
 
 for (const zone of ['UTC', 'Asia/Kolkata']) {
   test(`digest includes exactly the previous IST day on a ${zone} host`, async (t) => {
@@ -13,6 +13,7 @@ for (const zone of ['UTC', 'Asia/Kolkata']) {
     const clock = () => new Date('2026-01-01T09:00:00+05:30');
     const api = await startTestServer({ clock });
     t.after(api.close);
+    addUser(api.db, { id: 1, role: 'admin', team: 'sales' });
     const insert = api.db.prepare('INSERT INTO leads (name, email, message, created_at) VALUES (?, ?, ?, ?)');
     for (const [name, time] of [
       ['Before', '2025-12-30T18:29:59.999Z'],
@@ -23,7 +24,7 @@ for (const zone of ['UTC', 'Asia/Kolkata']) {
       insert.run(name, 'person@test.example', 'Hello', time);
     }
 
-    const res = await api.request('/api/internal/digest', { method: 'POST' });
+    const res = await api.request('/api/internal/digest', { method: 'POST', userId: 1 });
     assert.equal(res.status, 200);
     assert.equal(res.body.date, '2025-12-31');
     assert.deepEqual(res.body.leads.map((lead) => lead.name), ['Start', 'Late']);

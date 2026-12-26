@@ -41,7 +41,7 @@ export default function App() {
         </label>
       </header>
       <main>
-        {page.name === 'dashboard' && <Dashboard />}
+        {page.name === 'dashboard' && <Dashboard canSendDigest={users.some((u) => u.id === userId && u.role === 'admin')} />}
         {page.name === 'leads' && <LeadList key={userId} onOpen={(id) => setPage({ name: 'lead', id })} />}
         {page.name === 'lead' && <LeadDetail id={page.id} onBack={() => setPage({ name: 'leads' })} />}
         {page.name === 'form' && <EnquiryForm />}
