@@ -43,3 +43,13 @@ These are local reproductions against the application code, not observations fro
 **Verification.** All four access tests failed before the change and passed afterward, including unassigned lead access, denied writes and scheduled delivery. `npm test` passed 12 of 12 tests and `npm run build` succeeded.
 
 **Deployment boundary.** The demo trusts the user selected via `x-user-id`. This is not authentication. The existing scheduler has no user header, so a headerless request can still trigger delivery to the fixed recipient. Production must authenticate identities and restrict scheduler access at the deployment boundary.
+
+## 5. Empty notes after the upgrade
+
+**Reproduce.** Run `node --test test/notes.test.js`. Insert notes under schema 002, apply the original migration 003 and edit one note's content. Before the repair the API returned `[null, "Edited"]` instead of `["Original", "Edited"]`.
+
+**Observed cause.** Migration 003 added a nullable column, then selected only rows where that new column was already non-null. Legacy text remained in `body`, while the route read only `content`. The sample seeder also populated only `body` after migrations.
+
+**Change.** Migration 005 copies bodies only into null content. The detail endpoint falls back to the body for older writers and the seeder now populates both columns. Text missing from both fields would require a backup.
+
+**Verification.** The local sample database initially had 399 null content values with nonempty bodies. After migration it had the same 399 rows and zero null content values. The upgrade test checks the stored repair, preservation of edited content, API writes and legacy writers. `npm test` passed 13 of 13 tests.

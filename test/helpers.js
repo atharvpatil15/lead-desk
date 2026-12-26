@@ -1,8 +1,16 @@
+import { readFileSync } from 'node:fs';
 import { openDb, migrate } from '../server/db.js';
 import { createApp } from '../server/app.js';
 import { createMailer } from '../server/lib/mailer.js';
 
-// Starts the API on a random port with a fresh in-memory database.
+// Recreate an already deployed schema before testing an upgrade.
+export function applyHistoricalMigration(db, name) {
+  db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+  db.exec(readFileSync(new URL('../server/migrations/' + name, import.meta.url), 'utf8'));
+  db.prepare('INSERT INTO schema_migrations VALUES (?, ?)').run(name, new Date().toISOString());
+}
+
+// Starts the API on a random port with an in-memory database by default.
 export async function startTestServer({ clock, db = openDb(':memory:') } = {}) {
   migrate(db);
   const app = createApp({ db, mailer: createMailer(db, { delayMs: 5 }), clock });
