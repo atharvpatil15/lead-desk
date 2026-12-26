@@ -21,3 +21,13 @@ These are local reproductions against the application code, not observations fro
 **Change.** Count stored leads in the current IST day on every stats request. Keep the existing application-wide count and response shape.
 
 **Verification.** The two apps and a newly started app agreed. At midnight the count returned to zero without another write. `npm test` passed 7 of 7 tests.
+
+## 3. Slow lead list
+
+**Reproduce.** Run `node --test test/list.test.js`. The test counts SQL reads while an admin requests 300 leads, half assigned. It also checks the newest rows, owner names, unassigned leads and note counts.
+
+**Observed cause.** The original endpoint executed 452 reads including authentication, the list, 150 owner lookups and 300 note counts. Each call to hosted SQLite incurs a round trip. `EXPLAIN QUERY PLAN` showed a temporary B-tree for sorting leads and a scan of notes for each count.
+
+**Change.** Fetch the owner with a left join and count notes inside the same SQL statement. Migration 004 indexes lead timestamps and notes by lead and timestamp. The revised plan traversed the timestamp index, looked up owners by primary key and used the covering notes index. SQLite still does a local indexed lookup for each lead.
+
+**Verification.** The same request executed two reads including authentication. `npm test` passed 8 of 8 tests. No production latency measurement was available.
