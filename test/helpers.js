@@ -14,6 +14,7 @@ export function applyHistoricalMigration(db, name) {
 export async function startTestServer({ clock, db = openDb(':memory:') } = {}) {
   migrate(db);
   const app = createApp({ db, mailer: createMailer(db, { delayMs: 5 }), clock });
+  app.set('env', 'test');
   const server = await new Promise((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });

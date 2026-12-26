@@ -53,3 +53,15 @@ These are local reproductions against the application code, not observations fro
 **Change.** Migration 005 copies bodies only into null content. The detail endpoint falls back to the body for older writers and the seeder now populates both columns. Text missing from both fields would require a backup.
 
 **Verification.** The local sample database initially had 399 null content values with nonempty bodies. After migration it had the same 399 rows and zero null content values. The upgrade test checks the stored repair, preservation of edited content, API writes and legacy writers. `npm test` passed 13 of 13 tests.
+
+## 6. Repeated enquiries and thank-you emails
+
+**Reproduce.** Run `node --test test/submissions.test.js`. Send three concurrent requests to two API instances with separate connections to one SQLite file, then retry once. Use the same form-generated submission ID for all four requests.
+
+**Observed cause.** Four leads and four outbox records appeared. Each request awaited the mailer before inserting an unconstrained ID. Nothing prevented concurrent deliveries or sequential retries. The local sample data had no submission IDs, so the migration test also creates historical duplicates explicitly.
+
+**Change.** Migration 006 keeps the lowest lead ID for each key, archives duplicate key associations in `duplicate_submission_keys`, clears only those extra keys and creates a unique index. No leads or notes are deleted. A synchronous transaction inserts the lead and queues one outbox record. Exact replays return 200 and the original ID. Reusing a key with different fields returns 409. The form disables Send during the request. Distinct keys and legacy requests without a key remain independent.
+
+**Verification.** The four attempts now produce one lead and one email record. Tests also cover malformed IDs, separate enquiries, a database with duplicate keys and an outbox failure followed by a successful retry. `npm test` passed 17 of 17 tests. `npm run build` succeeded.
+
+**Scope.** Without a stable submission ID there is no reliable way to distinguish a retry from a new enquiry. The guarantee covers committed outbox records. The repository does not include an external email delivery worker.

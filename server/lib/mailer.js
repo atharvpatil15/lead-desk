@@ -1,10 +1,14 @@
-// In production this calls the email provider. Locally it writes to the outbox table,
-// with a short delay to behave like a network call.
+// Enqueue synchronously when the outbox write must share a SQLite transaction.
 export function createMailer(db, { delayMs = 25 } = {}) {
+  function enqueue({ to, subject, body }) {
+    db.prepare('INSERT INTO outbox (to_addr, subject, body) VALUES (?, ?, ?)').run(to, subject, body);
+  }
+
   return {
-    async send({ to, subject, body }) {
+    enqueue,
+    async send(email) {
       await new Promise((resolve) => setTimeout(resolve, delayMs));
-      db.prepare('INSERT INTO outbox (to_addr, subject, body) VALUES (?, ?, ?)').run(to, subject, body);
+      enqueue(email);
     },
   };
 }

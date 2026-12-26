@@ -3,6 +3,7 @@ import { createMailer } from './lib/mailer.js';
 import { leadScope } from './lib/access.js';
 import { runDigest } from './lib/digest.js';
 import { istDay } from './lib/ist.js';
+import { saveEnquiry } from './lib/enquiries.js';
 
 const TEAMS = ['sales', 'accounts'];
 
@@ -30,24 +31,32 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   });
 
   // Public enquiry form.
-  app.post('/api/leads', async (req, res) => {
+  app.post('/api/leads', (req, res) => {
     const { name, email, phone, message, team, submission_id } = req.body ?? {};
-    if (!name?.trim() || !email?.includes('@') || !message?.trim()) {
+    if (
+      typeof name !== 'string' || !name.trim() ||
+      typeof email !== 'string' || !email.includes('@') ||
+      typeof message !== 'string' || !message.trim()
+    ) {
       return res.status(400).json({ error: 'Name, a valid email and a message are required' });
     }
-    const leadTeam = TEAMS.includes(team) ? team : 'sales';
+    if (phone != null && typeof phone !== 'string') {
+      return res.status(400).json({ error: 'Invalid phone number' });
+    }
+    if (submission_id != null && (typeof submission_id !== 'string' || !submission_id.trim())) {
+      return res.status(400).json({ error: 'Invalid submission ID' });
+    }
 
-    await mailer.send({
-      to: email,
-      subject: 'Thanks for your enquiry',
-      body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
+    const result = saveEnquiry(db, mailer, {
+      name: name.trim(),
+      email: email.trim(),
+      phone: phone ?? null,
+      message: message.trim(),
+      team: TEAMS.includes(team) ? team : 'sales',
+      submissionId: submission_id ?? null,
     });
-
-    const result = db
-      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
-
-    res.status(201).json({ id: Number(result.lastInsertRowid) });
+    if (!result) return res.status(409).json({ error: 'Submission ID already used for another enquiry' });
+    res.status(result.created ? 201 : 200).json({ id: result.id });
   });
 
   app.get('/api/stats', (req, res) => {
