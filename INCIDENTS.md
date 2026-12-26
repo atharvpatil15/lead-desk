@@ -1,12 +1,12 @@
 # Lead Desk incident investigations
 
-These are local reproductions against the application code, not observations from production logs. Codex implemented and tested the changes and drafted this report at the candidate's request. The starting commit was `5f0bd3d`. Its four existing tests passed on Node v26.15.1.
+These investigations used local reproductions on Node v26.15.1. Codex implemented and tested the changes and drafted this report at the candidate's request. The four existing tests passed at the starting commit `5f0bd3d`.
 
 ## 1. Daily digest
 
 **Reproduce.** Run `node --test test/digest.test.js`. The test sets the scheduler to 09:00 IST on January 1, 2026 and inserts leads on both sides of the two midnights enclosing December 31. The README's daily schedule means the preceding IST calendar day, including weekends.
 
-**Observed cause.** The start timestamp had no offset and used the host timezone. The end included an explicit IST offset. On UTC, the lower bound was 05:30 IST, excluding the first five and a half hours. The original test returned only Late instead of Start and Late. Kolkata passed. This reproduced a loss just after midnight, not loss of the last millisecond before midnight.
+**Observed cause.** The start timestamp had no offset and used the host timezone. The end included an explicit IST offset. On UTC, the lower bound was 05:30 IST, excluding the first five and a half hours. The test against the original implementation returned only Late instead of Start and Late. Kolkata passed. The missing lead was at the start of the day. The last millisecond before the following midnight was included on both hosts.
 
 **Change.** Compute both midnights in IST and compare UTC ISO strings using an inclusive start and exclusive end. The test checks exact lead membership and the outbox body.
 
@@ -65,3 +65,10 @@ These are local reproductions against the application code, not observations fro
 **Verification.** The four attempts now produce one lead and one email record. Tests also cover malformed IDs, separate enquiries, a database with duplicate keys and an outbox failure followed by a successful retry. `npm test` passed 17 of 17 tests. `npm run build` succeeded.
 
 **Scope.** Without a stable submission ID there is no reliable way to distinguish a retry from a new enquiry. The guarantee covers committed outbox records. The repository does not include an external email delivery worker.
+
+## Final verification
+
+- `npm test` passed all 17 tests under both the local timezone and UTC. The suite includes the four original tests and 13 regression cases.
+- `npm run build` completed. Vite warned that it leaves the existing output directory intact because it lies outside the web root.
+- `npm run seed` created 5 users and 400 leads in a fresh in-memory database. The local file database recorded migrations 001 through 006. SQLite reported `ok` for `integrity_check` and no violations for `foreign_key_check`.
+- The original migrations and dependency files are unchanged. Run `npm run migrate` on an existing database before starting the updated application. Startup also applies pending migrations.
